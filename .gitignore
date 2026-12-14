@@ -1,0 +1,8 @@
+﻿config.h
+.env
+*.db
+*.db-wal
+*.db-shm
+/opt/orchid-data/
+commit_v2_team.ps1
+data/
