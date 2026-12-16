@@ -1,0 +1,11 @@
+#pragma once
+
+// Sao chép thành "config.h" (đã thêm vào .gitignore) và điền thông tin thật.
+#define WIFI_SSID      "<TEN_WIFI>"
+#define WIFI_PASS      "<MAT_KHAU_WIFI>"
+
+#define MQTT_SERVER    "iotptit.site"
+#define MQTT_PORT      1883
+#define MQTT_USER      "<MQTT_USER>"
+#define MQTT_PASS      "<MQTT_PASSWORD>"
+#define MQTT_CLIENT_ID "ESP32S3_VuonLan_v2"
