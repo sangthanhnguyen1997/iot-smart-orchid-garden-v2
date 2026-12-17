@@ -1,0 +1,660 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IoT PTIT v2 - Giám Sát & Điều Khiển Vi Khí Hậu Vườn Lan</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen font-sans">
+
+  <!-- ==================== MÀN HÌNH ĐĂNG NHẬP ==================== -->
+  <div id="login-screen" class="min-h-screen flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl shadow-md border border-slate-200 max-w-md w-full p-6 space-y-5">
+      <div>
+        <h1 class="text-xl font-bold text-emerald-700">🌿 IoT Vườn Lan Thông Minh (v2)</h1>
+        <p class="text-xs text-slate-500 mt-1">Đăng nhập để truy cập hệ thống theo vai trò (Quản trị viên / Người vận hành / Người giám sát)</p>
+      </div>
+      <form id="login-form" onsubmit="handleLogin(event)" class="space-y-4">
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Tên đăng nhập</label>
+          <input type="text" id="login-user" class="w-full border rounded-lg px-3 py-2 text-sm" required autocomplete="username" />
+        </div>
+        <div>
+          <label class="block text-xs font-semibold text-slate-600 mb-1">Mật khẩu</label>
+          <input type="password" id="login-pass" class="w-full border rounded-lg px-3 py-2 text-sm" required autocomplete="current-password" />
+        </div>
+        <div id="login-error" class="text-xs font-semibold text-red-600 hidden"></div>
+        <button type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-lg text-sm transition">
+          Đăng nhập
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- ==================== ỨNG DỤNG CHÍNH SAU KHI ĐĂNG NHẬP ==================== -->
+  <div id="app-screen" class="max-w-7xl mx-auto p-4 md:p-6 space-y-6 hidden">
+
+    <!-- 1. THANH TIÊU ĐỀ & THÔNG TIN PHIÊN / VAI TRÒ -->
+    <header class="bg-white rounded-2xl shadow-sm p-5 flex flex-wrap items-center justify-between gap-4 border border-slate-200">
+      <div>
+        <h1 class="text-2xl font-bold text-emerald-700">🌿 Hệ Thống Giám Sát & Phân Tích Vườn Lan IoT (v2)</h1>
+        <p class="text-sm text-slate-500">iotptit.site • ESP32-S3 Edge Node • Go MQTT & Analytics Cloud</p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2.5">
+        <span id="user-badge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-800">
+          --
+        </span>
+        <span id="ws-badge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">
+          Đang kết nối...
+        </span>
+        <span id="sys-badge" class="px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">
+          Hệ thống: Bình thường
+        </span>
+        <button onclick="handleLogout()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-200 hover:bg-slate-300 text-slate-700 transition">
+          Đăng xuất
+        </button>
+      </div>
+    </header>
+
+    <!-- 2. KHỐI 4 CHỈ SỐ THỜI GIAN THỰC & VPD -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div id="card-temp" class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 transition">
+        <div class="text-sm font-medium text-slate-500">Nhiệt độ môi trường</div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="val-temp" class="text-4xl font-extrabold text-slate-900">--.-</span>
+          <span class="text-lg font-semibold text-slate-500">°C</span>
+        </div>
+        <div id="range-temp" class="mt-2 text-xs text-slate-400">Ngưỡng: 20°C – 34°C</div>
+      </div>
+
+      <div id="card-humid" class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 transition">
+        <div class="text-sm font-medium text-slate-500">Độ ẩm không khí</div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="val-humid" class="text-4xl font-extrabold text-blue-700">--.-</span>
+          <span class="text-lg font-semibold text-slate-500">%</span>
+        </div>
+        <div id="range-humid" class="mt-2 text-xs text-slate-400">Ngưỡng: 50% – 90%</div>
+      </div>
+
+      <div id="card-light" class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 transition">
+        <div class="text-sm font-medium text-slate-500">Cường độ ánh sáng</div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="val-light" class="text-4xl font-extrabold text-amber-600">--.-</span>
+          <span class="text-lg font-semibold text-slate-500">%</span>
+        </div>
+        <div id="range-light" class="mt-2 text-xs text-slate-400">Ngưỡng: 20% – 80%</div>
+      </div>
+
+      <div class="bg-white rounded-2xl p-5 shadow-sm border border-purple-200 transition">
+        <div class="text-sm font-medium text-purple-700">Chỉ số VPD (Áp suất hơi nước)</div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span id="val-vpd" class="text-4xl font-extrabold text-purple-800">--</span>
+          <span class="text-lg font-semibold text-purple-500">kPa</span>
+        </div>
+        <div id="vpd-status" class="mt-2 text-xs font-medium text-purple-600">Đang phân tích...</div>
+      </div>
+    </section>
+
+    <!-- 3. THỐNG KÊ 24 GIỜ -->
+    <section class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
+      <div class="flex flex-wrap items-center justify-between border-b pb-3 mb-4 gap-2">
+        <h2 class="text-lg font-bold text-slate-800">📊 Phân Tích & Thống Kê Môi Trường (24 Giờ Qua)</h2>
+        <button onclick="fetchStats()" class="text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-3 py-1.5 rounded-lg transition">
+          ↻ Làm mới số liệu
+        </button>
+      </div>
+      <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4 text-center">
+        <div class="p-3.5 rounded-xl bg-slate-50 border">
+          <div class="text-xs text-slate-500">Nhiệt độ Min / TB / Max</div>
+          <div id="st-temp" class="mt-1 text-sm font-bold text-slate-800">-- / -- / -- °C</div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-slate-50 border">
+          <div class="text-xs text-slate-500">Độ ẩm Min / TB / Max</div>
+          <div id="st-humid" class="mt-1 text-sm font-bold text-blue-700">-- / -- / -- %</div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-slate-50 border">
+          <div class="text-xs text-slate-500">Ánh sáng Trung bình</div>
+          <div id="st-light" class="mt-1 text-base font-bold text-amber-600">-- %</div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200">
+          <div class="text-xs text-emerald-700">Tỷ lệ đạt chuẩn vi khí hậu</div>
+          <div id="st-comp" class="mt-1 text-lg font-extrabold text-emerald-700">-- %</div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-blue-50 border border-blue-200">
+          <div class="text-xs text-blue-700">Phun sương (Lần / Phút)</div>
+          <div id="st-mist" class="mt-1 text-sm font-bold text-blue-800">0 lần / 0 phút</div>
+        </div>
+        <div class="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200">
+          <div class="text-xs text-indigo-700">Quạt gió (Lần / Phút)</div>
+          <div id="st-fan" class="mt-1 text-sm font-bold text-indigo-800">0 lần / 0 phút</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. ĐIỀU KHIỂN 2 CHIỀU (CHỈ OPERATOR / ADMIN) & BIỂU ĐỒ -->
+    <section id="telemetry-control-section" class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div id="control-slot" class="hidden"></div>
+
+      <div id="chart-card" class="lg:col-span-3 bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
+        <h2 class="text-lg font-bold text-slate-800 border-b pb-2 mb-4">📈 Biểu Đồ Môi Trường Thời Gian Thực</h2>
+        <div class="h-72">
+          <canvas id="envChart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. CẤU HÌNH NGƯỠNG & HẸN GIỜ (CHỈ ADMIN) -->
+    <div id="config-slot"></div>
+
+    <!-- 6. QUẢN LÝ NGƯỜI DÙNG & NHẬT KÝ THAO TÁC (CHỈ ADMIN) -->
+    <div id="admin-slot"></div>
+
+    <!-- 7. THÔNG TIN NHÓM -->
+    <footer class="bg-white rounded-2xl shadow-sm px-5 py-4 border border-slate-200 text-center text-xs text-slate-500">
+      Nhóm 10: Đào Minh Tùng • Đỗ Thanh Hà • Vũ Thị Lan Phương • Nguyễn Thanh Sáng • Phạm Thành Nam • Nguyễn Hoàng Hải • Nguyễn Minh Hoàng
+    </footer>
+  </div>
+
+  <script>
+    let currentUser = null;
+    let state = { isManual: false, mist: false, fan: false };
+    let cfg = { temp_min: 20, temp_max: 34, humid_min: 50, humid_max: 90, light_min: 20, light_max: 80 };
+    let wsInstance = null;
+
+    const ROLE_LABELS = {
+      admin: 'Quản trị viên',
+      operator: 'Người vận hành',
+      viewer: 'Người giám sát'
+    };
+
+    const ctx = document.getElementById('envChart').getContext('2d');
+    const envChart = new Chart(ctx, {
+      type: 'line',
+      data: {
+        labels: [],
+        datasets: [
+          { label: 'Nhiệt độ (°C)', data: [], borderColor: '#ef4444', tension: 0.3, borderWidth: 2, pointRadius: 1 },
+          { label: 'Độ ẩm (%)', data: [], borderColor: '#3b82f6', tension: 0.3, borderWidth: 2, pointRadius: 1 },
+          { label: 'Ánh sáng (%)', data: [], borderColor: '#f59e0b', tension: 0.3, borderWidth: 2, pointRadius: 1 }
+        ]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        animation: false,
+        scales: { y: { beginAtZero: true, max: 100 } }
+      }
+    });
+
+    function classifyVPDClient(v) {
+      if (v < 0.4) return 'Ẩm cao (Nguy cơ nấm mốc)';
+      if (v <= 0.8) return 'Tối ưu cho lan con / giâm mô';
+      if (v <= 1.2) return 'Lý tưởng cho lan trưởng thành';
+      if (v <= 1.5) return 'Hơi khô (Cần theo dõi)';
+      return 'Khô hạn (Cần phun sương ngay)';
+    }
+
+    function setSwitchUI(btnId, knobId, isOn, activeColor) {
+      const btn = document.getElementById(btnId);
+      const knob = document.getElementById(knobId);
+      if (!btn || !knob) return;
+      btn.className = `w-14 h-8 rounded-full p-1 transition duration-200 flex items-center disabled:opacity-40 disabled:cursor-not-allowed ${isOn ? activeColor : 'bg-slate-300'}`;
+      knob.className = `w-6 h-6 rounded-full bg-white shadow transform transition duration-200 ${isOn ? 'translate-x-6' : 'translate-x-0'}`;
+    }
+
+    function renderControlPanelHTML() {
+      return `
+        <div id="control-panel" class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-5">
+          <h2 class="text-lg font-bold text-slate-800 border-b pb-2">🎛️ Điều Khiển Thiết Bị</h2>
+
+          <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border">
+            <div>
+              <div class="font-semibold text-slate-800">Chế độ Manual</div>
+              <div id="mode-desc" class="text-xs text-emerald-600 font-medium">${state.isManual ? 'Đang chạy Thủ công (Manual)' : 'Đang chạy Tự động (Auto)'}</div>
+            </div>
+            <button id="btn-mode" onclick="toggleDevice('setMode', !state.isManual)"
+              class="w-14 h-8 rounded-full bg-slate-300 p-1 transition duration-200 flex items-center">
+              <span id="knob-mode" class="w-6 h-6 rounded-full bg-white shadow transform transition duration-200"></span>
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border">
+            <div>
+              <div class="font-semibold text-slate-800">💧 Máy Phun Sương</div>
+              <div id="mist-desc" class="text-xs text-slate-500">${state.mist ? 'Trạng thái: ĐANG PHUN SƯƠNG' : 'Trạng thái: Đang tắt'}</div>
+            </div>
+            <button id="btn-mist" onclick="toggleDevice('setMist', !state.mist)"
+              class="w-14 h-8 rounded-full bg-slate-300 p-1 transition duration-200 flex items-center disabled:opacity-40 disabled:cursor-not-allowed">
+              <span id="knob-mist" class="w-6 h-6 rounded-full bg-white shadow transform transition duration-200"></span>
+            </button>
+          </div>
+
+          <div class="flex items-center justify-between p-3.5 rounded-xl bg-slate-50 border">
+            <div>
+              <div class="font-semibold text-slate-800">🌀 Quạt Thông Gió</div>
+              <div id="fan-desc" class="text-xs text-slate-500">${state.fan ? 'Trạng thái: ĐANG CHẠY QUẠT' : 'Trạng thái: Đang tắt'}</div>
+            </div>
+            <button id="btn-fan" onclick="toggleDevice('setFan', !state.fan)"
+              class="w-14 h-8 rounded-full bg-slate-300 p-1 transition duration-200 flex items-center disabled:opacity-40 disabled:cursor-not-allowed">
+              <span id="knob-fan" class="w-6 h-6 rounded-full bg-white shadow transform transition duration-200"></span>
+            </button>
+          </div>
+
+          <p class="text-xs text-slate-400 italic">
+            - Bật chế độ Manual trước khi điều khiển thủ công Quạt và Phun sương.
+          </p>
+        </div>
+      `;
+    }
+
+    function renderConfigPanelHTML() {
+      return `
+        <section id="config-panel" class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
+          <div class="flex items-center justify-between border-b pb-3 mb-4">
+            <h2 class="text-lg font-bold text-slate-800">⚙️ Cấu Hình Ngưỡng Tự Động & Hẹn Giờ (Timer)</h2>
+            <span id="cfg-status" class="text-xs font-semibold text-emerald-600"></span>
+          </div>
+          <form id="cfg-form" onsubmit="saveConfig(event)" class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-4">
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nhiệt độ Min (°C)</label>
+              <input type="number" step="0.1" id="temp_min" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Nhiệt độ Max (°C)</label>
+              <input type="number" step="0.1" id="temp_max" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Độ ẩm Min (%)</label>
+              <input type="number" step="0.1" id="humid_min" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Độ ẩm Max (%)</label>
+              <input type="number" step="0.1" id="humid_max" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Ánh sáng Min (%)</label>
+              <input type="number" step="0.1" id="light_min" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Ánh sáng Max (%)</label>
+              <input type="number" step="0.1" id="light_max" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Timer Phun Sương (giây)</label>
+              <input type="number" min="1" id="mist_timer" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Timer Quạt Gió (giây)</label>
+              <input type="number" min="1" id="fan_timer" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Chu kỳ gửi (ms)</label>
+              <input type="number" min="1000" step="500" id="report_interval" class="w-full border rounded-lg px-3 py-2 text-sm" required />
+            </div>
+            <div class="flex items-end">
+              <button id="btn-save-cfg" type="submit" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 px-4 rounded-lg text-sm transition">
+                Lưu & Đồng Bộ
+              </button>
+            </div>
+          </form>
+        </section>
+      `;
+    }
+
+    function renderAdminPanelHTML() {
+      return `
+        <section id="admin-panel" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+            <h2 class="text-lg font-bold text-slate-800 border-b pb-2">👥 Quản Lý Người Dùng (3 Vai Trò)</h2>
+            <form onsubmit="createUser(event)" class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+              <input type="text" id="new-user" placeholder="Tên đăng nhập" class="border rounded-lg px-3 py-2 text-sm" required />
+              <input type="password" id="new-pass" placeholder="Mật khẩu (>=6)" class="border rounded-lg px-3 py-2 text-sm" required />
+              <select id="new-role" class="border rounded-lg px-3 py-2 text-sm">
+                <option value="viewer">Người giám sát</option>
+                <option value="operator">Người vận hành</option>
+                <option value="admin">Quản trị viên</option>
+              </select>
+              <button type="submit" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-3 rounded-lg text-sm">
+                Thêm
+              </button>
+            </form>
+            <div id="users-list" class="divide-y text-sm max-h-56 overflow-y-auto"></div>
+          </div>
+
+          <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+            <div class="flex items-center justify-between border-b pb-2">
+              <h2 class="text-lg font-bold text-slate-800">📝 Nhật Ký Truy Vết Thao Tác</h2>
+              <button onclick="fetchAuditLogs()" class="text-xs bg-slate-100 hover:bg-slate-200 px-2.5 py-1 rounded-lg font-semibold">
+                ↻ Tải lại
+              </button>
+            </div>
+            <div id="audit-list" class="space-y-2 text-xs max-h-64 overflow-y-auto"></div>
+          </div>
+        </section>
+      `;
+    }
+
+    function applyRoleLayout() {
+      const role = currentUser ? currentUser.role : 'viewer';
+      const canControl = (role === 'operator' || role === 'admin');
+      const canConfig = (role === 'admin');
+
+      document.getElementById('user-badge').textContent =
+        `👤 ${currentUser.username} • ${ROLE_LABELS[role] || role}`;
+
+      const controlSlot = document.getElementById('control-slot');
+      const chartCard = document.getElementById('chart-card');
+      const configSlot = document.getElementById('config-slot');
+      const adminSlot = document.getElementById('admin-slot');
+
+      if (canControl) {
+        controlSlot.className = '';
+        controlSlot.innerHTML = renderControlPanelHTML();
+        chartCard.className = 'lg:col-span-2 bg-white rounded-2xl p-5 shadow-sm border border-slate-200';
+        syncDeviceSwitchesUI();
+      } else {
+        controlSlot.className = 'hidden';
+        controlSlot.innerHTML = '';
+        chartCard.className = 'lg:col-span-3 bg-white rounded-2xl p-5 shadow-sm border border-slate-200';
+      }
+
+      if (canConfig) {
+        configSlot.innerHTML = renderConfigPanelHTML();
+        applyConfigToForm(cfg);
+        adminSlot.innerHTML = renderAdminPanelHTML();
+        fetchUsers();
+        fetchAuditLogs();
+      } else {
+        configSlot.innerHTML = '';
+        adminSlot.innerHTML = '';
+      }
+    }
+
+    function syncDeviceSwitchesUI() {
+      if (!document.getElementById('control-panel')) return;
+      setSwitchUI('btn-mode', 'knob-mode', state.isManual, 'bg-amber-500');
+      setSwitchUI('btn-mist', 'knob-mist', state.mist, 'bg-blue-600');
+      setSwitchUI('btn-fan', 'knob-fan', state.fan, 'bg-blue-600');
+
+      const modeDesc = document.getElementById('mode-desc');
+      const mistDesc = document.getElementById('mist-desc');
+      const fanDesc = document.getElementById('fan-desc');
+      if (modeDesc) modeDesc.textContent = state.isManual ? 'Đang chạy Thủ công (Manual)' : 'Đang chạy Tự động (Auto)';
+      if (mistDesc) mistDesc.textContent = state.mist ? 'Trạng thái: ĐANG PHUN SƯƠNG' : 'Trạng thái: Đang tắt';
+      if (fanDesc) fanDesc.textContent = state.fan ? 'Trạng thái: ĐANG CHẠY QUẠT' : 'Trạng thái: Đang tắt';
+
+      const btnMist = document.getElementById('btn-mist');
+      const btnFan = document.getElementById('btn-fan');
+      if (btnMist) btnMist.disabled = !state.isManual;
+      if (btnFan) btnFan.disabled = !state.isManual;
+    }
+
+    function forceLoginScreen(msg = '') {
+      currentUser = null;
+      if (wsInstance) {
+        wsInstance.onclose = null;
+        wsInstance.close();
+      }
+      document.getElementById('control-slot').innerHTML = '';
+      document.getElementById('config-slot').innerHTML = '';
+      document.getElementById('admin-slot').innerHTML = '';
+      document.getElementById('app-screen').classList.add('hidden');
+      document.getElementById('login-screen').classList.remove('hidden');
+      const errEl = document.getElementById('login-error');
+      if (msg) {
+        errEl.textContent = msg;
+        errEl.classList.remove('hidden');
+      } else {
+        errEl.classList.add('hidden');
+      }
+    }
+
+    async function handleLogin(e) {
+      e.preventDefault();
+      const username = document.getElementById('login-user').value.trim();
+      const password = document.getElementById('login-pass').value;
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password })
+      });
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}));
+        forceLoginScreen(d.error || 'Đăng nhập thất bại');
+        return;
+      }
+      currentUser = await res.json();
+      document.getElementById('login-pass').value = '';
+      document.getElementById('login-screen').classList.add('hidden');
+      document.getElementById('app-screen').classList.remove('hidden');
+      applyRoleLayout();
+      await loadDashboardData();
+      connectWS();
+    }
+
+    async function handleLogout() {
+      await fetch('/api/logout', { method: 'POST' });
+      forceLoginScreen('');
+    }
+
+    function renderTelemetry(t) {
+      state = { isManual: t.isManual, mist: t.mist, fan: t.fan };
+      document.getElementById('val-temp').textContent = t.temperature.toFixed(1);
+      document.getElementById('val-humid').textContent = t.humidity.toFixed(1);
+      document.getElementById('val-light').textContent = t.light.toFixed(1);
+      document.getElementById('val-vpd').textContent = (t.vpd || 0).toFixed(2);
+      document.getElementById('vpd-status').textContent = classifyVPDClient(t.vpd || 0);
+
+      document.getElementById('card-temp').classList.toggle('border-red-500', t.temperature < cfg.temp_min || t.temperature > cfg.temp_max);
+      document.getElementById('card-humid').classList.toggle('border-red-500', t.humidity < cfg.humid_min || t.humidity > cfg.humid_max);
+      document.getElementById('card-light').classList.toggle('border-red-500', t.light < cfg.light_min || t.light > cfg.light_max);
+
+      const sysBadge = document.getElementById('sys-badge');
+      if (t.status === 0) {
+        sysBadge.textContent = '⚠️ Cảnh báo vượt ngưỡng!';
+        sysBadge.className = 'px-3 py-1.5 rounded-full text-xs font-semibold bg-red-100 text-red-700';
+      } else {
+        sysBadge.textContent = 'Hệ thống: Bình thường';
+        sysBadge.className = 'px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800';
+      }
+
+      syncDeviceSwitchesUI();
+
+      const timeLabel = new Date(t.ts).toLocaleTimeString('vi-VN');
+      envChart.data.labels.push(timeLabel);
+      envChart.data.datasets[0].data.push(t.temperature);
+      envChart.data.datasets[1].data.push(t.humidity);
+      envChart.data.datasets[2].data.push(t.light);
+      if (envChart.data.labels.length > 40) {
+        envChart.data.labels.shift();
+        envChart.data.datasets.forEach(ds => ds.data.shift());
+      }
+      envChart.update();
+    }
+
+    async function fetchStats() {
+      const res = await fetch('/api/stats');
+      if (res.status === 401) return forceLoginScreen('Phiên làm việc đã hết hạn, vui lòng đăng nhập lại');
+      if (!res.ok) return;
+      const s = await res.json();
+      document.getElementById('st-temp').textContent = `${s.temp_min.toFixed(1)} / ${s.temp_avg.toFixed(1)} / ${s.temp_max.toFixed(1)} °C`;
+      document.getElementById('st-humid').textContent = `${s.humid_min.toFixed(1)} / ${s.humid_avg.toFixed(1)} / ${s.humid_max.toFixed(1)} %`;
+      document.getElementById('st-light').textContent = `${s.light_avg.toFixed(1)} %`;
+      document.getElementById('st-comp').textContent = `${s.compliance_rate.toFixed(1)} %`;
+      document.getElementById('st-mist').textContent = `${s.mist_on_count} lần / ${s.mist_minutes} phút`;
+      document.getElementById('st-fan').textContent = `${s.fan_on_count} lần / ${s.fan_minutes} phút`;
+    }
+
+    function applyConfigToForm(c) {
+      cfg = c;
+      for (const k in c) {
+        const el = document.getElementById(k);
+        if (el) el.value = c[k];
+      }
+      document.getElementById('range-temp').textContent = `Ngưỡng: ${c.temp_min}°C – ${c.temp_max}°C`;
+      document.getElementById('range-humid').textContent = `Ngưỡng: ${c.humid_min}% – ${c.humid_max}%`;
+      document.getElementById('range-light').textContent = `Ngưỡng: ${c.light_min}% – ${c.light_max}%`;
+    }
+
+    async function toggleDevice(method, params) {
+      const res = await fetch('/api/control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ method, params })
+      });
+      if (res.status === 401) return forceLoginScreen('Phiên làm việc đã hết hạn, vui lòng đăng nhập lại');
+      if (res.status === 403) alert('Bạn không có quyền điều khiển thiết bị.');
+      if (currentUser && currentUser.role === 'admin') fetchAuditLogs();
+    }
+
+    async function saveConfig(e) {
+      e.preventDefault();
+      const payload = {
+        temp_min: parseFloat(document.getElementById('temp_min').value),
+        temp_max: parseFloat(document.getElementById('temp_max').value),
+        humid_min: parseFloat(document.getElementById('humid_min').value),
+        humid_max: parseFloat(document.getElementById('humid_max').value),
+        light_min: parseFloat(document.getElementById('light_min').value),
+        light_max: parseFloat(document.getElementById('light_max').value),
+        mist_timer: parseInt(document.getElementById('mist_timer').value),
+        fan_timer: parseInt(document.getElementById('fan_timer').value),
+        report_interval: parseInt(document.getElementById('report_interval').value)
+      };
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      if (res.status === 401) return forceLoginScreen('Phiên làm việc đã hết hạn, vui lòng đăng nhập lại');
+      if (res.status === 403) return alert('Chỉ Quản trị viên mới được phép thay đổi cấu hình.');
+      applyConfigToForm(payload);
+      const st = document.getElementById('cfg-status');
+      if (st) {
+        st.textContent = '✓ Đã lưu & gửi xuống thiết bị!';
+        setTimeout(() => st.textContent = '', 3000);
+      }
+      fetchAuditLogs();
+    }
+
+    async function fetchUsers() {
+      const res = await fetch('/api/users');
+      if (!res.ok) return;
+      const users = await res.json();
+      const box = document.getElementById('users-list');
+      if (!box) return;
+      box.innerHTML = (users || []).map(u => `
+        <div class="py-2 flex items-center justify-between">
+          <span><b>${u.username}</b> <span class="text-xs text-slate-500">(${ROLE_LABELS[u.role] || u.role})</span></span>
+          ${u.username !== currentUser.username ? `<button onclick="deleteUser(${u.id})" class="text-xs text-red-600 hover:underline">Xóa</button>` : '<span class="text-xs text-slate-400">Hiện tại</span>'}
+        </div>
+      `).join('');
+    }
+
+    async function createUser(e) {
+      e.preventDefault();
+      const username = document.getElementById('new-user').value.trim();
+      const password = document.getElementById('new-pass').value;
+      const role = document.getElementById('new-role').value;
+      const res = await fetch('/api/users', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password, role })
+      });
+      if (res.ok) {
+        document.getElementById('new-user').value = '';
+        document.getElementById('new-pass').value = '';
+        fetchUsers();
+        fetchAuditLogs();
+      } else {
+        const d = await res.json().catch(() => ({}));
+        alert(d.error || 'Không thể tạo người dùng');
+      }
+    }
+
+    async function deleteUser(id) {
+      const res = await fetch(`/api/users?id=${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        fetchUsers();
+        fetchAuditLogs();
+      }
+    }
+
+    async function fetchAuditLogs() {
+      const res = await fetch('/api/audit-logs');
+      if (!res.ok) return;
+      const logs = await res.json();
+      const box = document.getElementById('audit-list');
+      if (!box) return;
+      box.innerHTML = (logs || []).slice(0, 20).map(l => `
+        <div class="p-2 rounded bg-slate-50 border">
+          <span class="font-semibold text-slate-700">[${new Date(l.ts).toLocaleTimeString('vi-VN')}]</span>
+          <span class="font-bold text-emerald-700">${l.username}</span> (${l.role}):
+          <span class="font-semibold">${l.action}</span> — <span class="text-slate-600">${l.detail}</span>
+        </div>
+      `).join('');
+    }
+
+    function connectWS() {
+      const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const ws = new WebSocket(`${proto}//${location.host}/ws`);
+      wsInstance = ws;
+      const badge = document.getElementById('ws-badge');
+
+      ws.onopen = () => {
+        badge.textContent = '● Trực tuyến';
+        badge.className = 'px-3 py-1.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800';
+      };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(ev.data);
+        if (msg.type === 'telemetry') renderTelemetry(msg.payload);
+        if (msg.type === 'config') applyConfigToForm(msg.payload);
+      };
+      ws.onclose = () => {
+        badge.textContent = '○ Mất kết nối - Đang thử lại...';
+        badge.className = 'px-3 py-1.5 rounded-full text-xs font-semibold bg-red-100 text-red-700';
+        if (currentUser) setTimeout(connectWS, 2000);
+      };
+    }
+
+    async function loadDashboardData() {
+      const cRes = await fetch('/api/config');
+      if (cRes.status === 401) return forceLoginScreen('Phiên làm việc đã hết hạn');
+      if (cRes.ok) applyConfigToForm(await cRes.json());
+
+      const hRes = await fetch('/api/history');
+      if (hRes.ok) {
+        const list = await hRes.json();
+        envChart.data.labels = [];
+        envChart.data.datasets.forEach(ds => ds.data = []);
+        if (list && list.length > 0) {
+          list.forEach(item => {
+            envChart.data.labels.push(new Date(item.ts).toLocaleTimeString('vi-VN'));
+            envChart.data.datasets[0].data.push(item.temperature);
+            envChart.data.datasets[1].data.push(item.humidity);
+            envChart.data.datasets[2].data.push(item.light);
+          });
+        }
+        envChart.update();
+      }
+      await fetchStats();
+    }
+
+    (async () => {
+      const meRes = await fetch('/api/me');
+      if (meRes.ok) {
+        currentUser = await meRes.json();
+        document.getElementById('login-screen').classList.add('hidden');
+        document.getElementById('app-screen').classList.remove('hidden');
+        applyRoleLayout();
+        await loadDashboardData();
+        setInterval(() => { if (currentUser) fetchStats(); }, 30000);
+        connectWS();
+      } else {
+        forceLoginScreen('');
+      }
+    })();
+  </script>
+</body>
+</html>
