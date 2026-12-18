@@ -1,18 +1,24 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"math"
 	mrand "math/rand"
 	"os"
+	"strings"
+	"sync"
 	"time"
+
+	mqtt "github.com/mochi-mqtt/server/v2"
+	"github.com/mochi-mqtt/server/v2/packets"
 )
 
 func startSimulator() {
 	if os.Getenv("ENABLE_SIMULATOR") != "true" {
 		return
 	}
-	log.Println("[SIMULATOR] Đã bật chế độ giả lập số liệu vườn lan")
+	log.Println("[SIMULATOR] Đã bật chế độ giả lập vườn lan (có nhận lệnh Manual/Auto)")
 
 	rng := mrand.New(mrand.NewSource(time.Now().UnixNano()))
 	cfg := loadConfig()
@@ -56,41 +62,35 @@ func startSimulator() {
 		}
 	}
 
-	// 2. Vòng lặp chạy ngầm cập nhật live mỗi 5 giây
-	temp, hum := 27.2, 72.5
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
+	// Trạng thái thiết bị ảo dùng chung giữa MQTT callback và vòng lặp 5 giây
+	var simMu sync.Mutex
+	simTemp := 27.2
+	simHum := 72.5
+	simLight := 5.0
+	if time.Now().Hour() >= 6 && time.Now().Hour() <= 18 {
+		simLight = 55.0
+	}
+	simManual := false
+	simMist := false
+	simFan := false
 
-	for now := range ticker.C {
-		cfg = loadConfig()
-
-		temp = math.Max(22.0, math.Min(35.0, temp+(rng.Float64()-0.5)*0.4))
-		hum = math.Max(55.0, math.Min(88.0, hum+(rng.Float64()-0.5)*1.4))
-		temp = math.Round(temp*10) / 10
-		hum = math.Round(hum*10) / 10
-
-		light := 5.0
-		if now.Hour() >= 6 && now.Hour() <= 18 {
-			light = math.Round((55.0+(rng.Float64()-0.5)*12.0)*10) / 10
-		}
-
-		mist := hum < cfg.HumidMin+10
-		fan := temp > cfg.TempMax-5
+	// Đóng gói, lưu DB và phát WebSocket (gọi khi đang giữ simMu)
+	publishLocked := func(now time.Time, curCfg Config) {
 		status := 1
-		if temp > cfg.TempMax || temp < cfg.TempMin || hum < cfg.HumidMin || hum > cfg.HumidMax {
+		if simTemp > curCfg.TempMax || simTemp < curCfg.TempMin || simHum < curCfg.HumidMin || simHum > curCfg.HumidMax {
 			status = 0
 		}
 
 		t := Telemetry{
 			Timestamp:   now.UnixMilli(),
-			Temperature: temp,
-			Humidity:    hum,
-			Light:       light,
+			Temperature: simTemp,
+			Humidity:    simHum,
+			Light:       simLight,
 			Status:      status,
-			IsManual:    false,
-			Mist:        mist,
-			Fan:         fan,
-			VPD:         calculateVPD(temp, hum),
+			IsManual:    simManual,
+			Mist:        simMist,
+			Fan:         simFan,
+			VPD:         calculateVPD(simTemp, simHum),
 		}
 
 		stateMu.Lock()
@@ -98,10 +98,10 @@ func startSimulator() {
 		stateMu.Unlock()
 
 		mistInt, fanInt := 0, 0
-		if mist {
+		if simMist {
 			mistInt = 1
 		}
-		if fan {
+		if simFan {
 			fanInt = 1
 		}
 
@@ -112,5 +112,83 @@ func startSimulator() {
 		_, _ = db.Exec("DELETE FROM telemetry WHERE id NOT IN (SELECT id FROM telemetry ORDER BY id DESC LIMIT 30000)")
 
 		broadcastWS("telemetry", t)
+	}
+
+	// 2. Lắng nghe lệnh từ web qua MQTT topic orchid/cmd để phản hồi tức thì
+	err := mqttServer.Subscribe("orchid/cmd", 1, func(cl *mqtt.Client, sub packets.Subscription, pk packets.Packet) {
+		var cmd Command
+		if err := json.Unmarshal(pk.Payload, &cmd); err != nil {
+			log.Printf("[SIMULATOR] Bỏ qua lệnh lỗi JSON: %s", string(pk.Payload))
+			return
+		}
+
+		simMu.Lock()
+		defer simMu.Unlock()
+
+		log.Printf("[SIMULATOR] Nhận lệnh orchid/cmd: method=%q params=%v", cmd.Method, cmd.Params)
+
+		switch strings.ToLower(strings.TrimSpace(cmd.Method)) {
+		case "setmanual", "set_manual", "manual", "setmode", "set_mode", "mode", "setmanualmode":
+			simManual = cmd.Params
+		case "setauto", "set_auto", "auto", "setautomode":
+			simManual = !cmd.Params
+		case "setmist", "set_mist", "mist", "setpump", "set_pump", "pump", "setrelay1":
+			simMist = cmd.Params
+		case "setfan", "set_fan", "fan", "setrelay2":
+			simFan = cmd.Params
+		default:
+			log.Printf("[SIMULATOR] Chưa nhận diện method=%q, gửi tên này để bổ sung khớp với index.html", cmd.Method)
+			return
+		}
+
+		// Phản hồi trạng thái mới lên web ngay lập tức
+		publishLocked(time.Now(), loadConfig())
+	})
+	if err != nil {
+		log.Printf("[SIMULATOR] Lỗi đăng ký lắng nghe orchid/cmd: %v", err)
+	}
+
+	// Đẩy ngay 1 mẫu ban đầu để web có số liệu ngay khi mở trang
+	simMu.Lock()
+	publishLocked(time.Now(), cfg)
+	simMu.Unlock()
+
+	// 3. Vòng lặp chạy ngầm cập nhật cảm biến mỗi 5 giây
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+
+	for now := range ticker.C {
+		curCfg := loadConfig()
+
+		simMu.Lock()
+		// Dao động tự nhiên + tác động nhẹ khi phun sương/quạt đang bật
+		dTemp := (rng.Float64() - 0.5) * 0.4
+		dHum := (rng.Float64() - 0.5) * 1.4
+		if simMist {
+			dHum += 0.3
+			dTemp -= 0.1
+		}
+		if simFan {
+			dTemp -= 0.2
+			dHum -= 0.2
+		}
+
+		simTemp = math.Round(math.Max(22.0, math.Min(35.0, simTemp+dTemp))*10) / 10
+		simHum = math.Round(math.Max(55.0, math.Min(88.0, simHum+dHum))*10) / 10
+
+		if now.Hour() >= 6 && now.Hour() <= 18 {
+			simLight = math.Round((55.0+(rng.Float64()-0.5)*12.0)*10) / 10
+		} else {
+			simLight = 5.0
+		}
+
+		// Chỉ tự bật/tắt theo ngưỡng khi đang ở chế độ Auto
+		if !simManual {
+			simMist = simHum < curCfg.HumidMin+10
+			simFan = simTemp > curCfg.TempMax-5
+		}
+
+		publishLocked(now, curCfg)
+		simMu.Unlock()
 	}
 }
