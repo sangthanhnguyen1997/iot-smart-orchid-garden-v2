@@ -1,7 +1,7 @@
 # Hệ Thống Giám Sát & Điều Khiển Vi Khí Hậu Vườn Lan Thông Minh (IoT v2)
 
 > **Repo:** `iot-smart-orchid-garden-v2`  
-> **Live Dashboard:** `https://iotptit.site`  
+> **Live Dashboard:** `https://v2.iotptit.site`  
 > **Học phần áp dụng:** Kỹ năng làm việc nhóm (`SKD1102` – Nhóm 10, Lớp `SKD1102_02`) & IoT và Ứng dụng — Học viện Công nghệ Bưu chính Viễn thông (PTIT).
 
 ---
