@@ -988,6 +988,7 @@ func main() {
 
 	initDB(dbPath)
 	initMQTT(mqttUser, mqttPass)
+	go startSimulator()
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
